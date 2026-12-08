@@ -6,4 +6,5 @@ venv/
 .vscode/
 *.log
 model/*.pkl
+!model/model.pkl
 !model/.gitkeep

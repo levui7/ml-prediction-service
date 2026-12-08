@@ -7,7 +7,8 @@ import psycopg2
 
 app = Flask(__name__)
 
-MODEL_PATH = os.getenv("MODEL_PATH", "model/model.pkl")
+DEFAULT_MODEL_PATH = os.path.join(os.path.dirname(__file__), "..", "model", "model.pkl")
+MODEL_PATH = os.getenv("MODEL_PATH", DEFAULT_MODEL_PATH)
 
 with open(MODEL_PATH, "rb") as f:
     model = pickle.load(f)
