@@ -1,0 +1,73 @@
+---
+- name: Configure app server (VM2) - system packages
+  hosts: app
+  become: true
+  tasks:
+    - name: Update apt cache
+      apt:
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Install Docker and Docker Compose
+      apt:
+        name:
+          - docker.io
+          - docker-compose
+        state: present
+
+    - name: Ensure Docker is running and enabled
+      service:
+        name: docker
+        state: started
+        enabled: true
+
+    - name: Add medvedeva to docker group
+      user:
+        name: medvedeva
+        groups: docker
+        append: true
+
+- name: Deploy application (VM2)
+  hosts: app
+  become: false
+  vars:
+    app_dir: /home/medvedeva/ml-prediction-service
+  tasks:
+    - name: Clone or update project repository
+      git:
+        repo: git@github.com:levui7/ml-prediction-service.git
+        dest: "{{ app_dir }}"
+        version: main
+        update: true
+        force: true
+        accept_hostkey: true
+
+    - name: Copy .env file with DB settings
+      copy:
+        content: |
+          DB_HOST=172.23.44.111
+          DB_NAME=ml_predictions
+          DB_USER=ml_app
+          DB_PASSWORD=12345678
+          DB_SSLMODE=require
+          MODEL_PATH=/model/model.pkl
+        dest: "{{ app_dir }}/docker/.env"
+        mode: '0600'
+      no_log: true
+
+    - name: Inspect existing ml-app container
+      command: docker inspect ml-app
+      register: ml_app_inspect
+      failed_when: false
+      changed_when: false
+
+    - name: Remove legacy ml-app container not managed by docker-compose
+      command: docker rm -f ml-app
+      when:
+        - ml_app_inspect.rc == 0
+        - "'com.docker.compose.project' not in ml_app_inspect.stdout"
+
+    - name: Start ML service via docker-compose
+      command: docker-compose --env-file docker/.env -f docker/docker-compose.yml up -d --build
+      args:
+        chdir: "{{ app_dir }}"
