@@ -74,31 +74,24 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
 
   deploy:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, vm2]
     needs: build-and-push
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     steps:
-      - name: Deploy to VM2 via SSH
-        uses: appleboy/ssh-action@v1.2.0
+      - name: Deploy on VM2
         env:
           GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
           GHCR_USERNAME: ${{ secrets.GHCR_USERNAME }}
           DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
-        with:
-          host: ${{ secrets.SSH_HOST }}
-          username: ${{ secrets.SSH_USER }}
-          key: ${{ secrets.SSH_PRIVATE_KEY }}
-          port: 22
-          envs: GHCR_TOKEN,GHCR_USERNAME,DB_PASSWORD
-          script: |
-            set -e
-            cd ~/ml-prediction-service
-            git fetch origin main
-            git checkout main
-            git pull --ff-only origin main
-            echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USERNAME" --password-stdin
-            docker-compose -f docker/docker-compose.yml pull || true
-            docker-compose -f docker/docker-compose.yml down || true
-            DB_PASSWORD="$DB_PASSWORD" docker-compose -f docker/docker-compose.yml up -d
-            docker image prune -f
-            curl -fsS http://localhost:5000/health
+        run: |
+          set -e
+          cd /home/medvedeva/ml-prediction-service
+          git fetch origin main
+          git checkout main
+          git pull --ff-only origin main
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USERNAME" --password-stdin
+          docker-compose -f docker/docker-compose.yml pull || true
+          docker-compose -f docker/docker-compose.yml down || true
+          DB_PASSWORD="$DB_PASSWORD" docker-compose -f docker/docker-compose.yml up -d
+          docker image prune -f
+          curl -fsS http://localhost:5000/health
