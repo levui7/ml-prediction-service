@@ -1,0 +1,14 @@
+route:
+  receiver: "default"
+  group_by: ["alertname"]
+  group_wait: 10s
+  group_interval: 5m
+  repeat_interval: 1h
+
+receivers:
+  - name: "default"
+    # Для демонстрации без реальной отправки используем webhook-заглушку.
+    # Можно заменить на email, telegram, slack и т.д.
+    webhook_configs:
+      - url: "http://localhost:5001/dummy"
+        send_resolved: true
