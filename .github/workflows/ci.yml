@@ -94,4 +94,4 @@ jobs:
           docker-compose -f docker/docker-compose.yml down || true
           DB_PASSWORD="$DB_PASSWORD" docker-compose -f docker/docker-compose.yml up -d
           docker image prune -f
-          curl -fsS http://localhost:5000/health
+          curl --retry 30 --retry-delay 2 --retry-connrefused -fsS http://localhost:5000/health
