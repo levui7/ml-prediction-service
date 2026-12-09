@@ -1,9 +1,17 @@
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify, request, Response
 import json
 import os
 import pickle
+import time
 
 import psycopg2
+from prometheus_client import (
+    Counter,
+    Histogram,
+    Gauge,
+    generate_latest,
+    CONTENT_TYPE_LATEST,
+)
 
 app = Flask(__name__)
 
@@ -12,6 +20,26 @@ MODEL_PATH = os.getenv("MODEL_PATH", DEFAULT_MODEL_PATH)
 
 with open(MODEL_PATH, "rb") as f:
     model = pickle.load(f)
+
+PREDICTIONS_TOTAL = Counter(
+    "ml_predictions_total",
+    "Total number of predictions",
+    ["model_version", "predicted_class"],
+)
+PREDICTION_LATENCY = Histogram(
+    "ml_prediction_latency_seconds",
+    "Prediction latency in seconds",
+)
+DB_ERRORS_TOTAL = Counter(
+    "ml_db_errors_total",
+    "Total number of DB write errors",
+)
+MODEL_INFO = Gauge(
+    "ml_model_info",
+    "Model info",
+    ["version"],
+)
+MODEL_INFO.labels(version="v1.0").set(1)
 
 
 def get_db():
@@ -31,6 +59,8 @@ def health():
 
 @app.route("/predict", methods=["POST"])
 def predict():
+    start = time.time()
+
     data = request.get_json(force=True)
     raw_features = data.get("features", [])
 
@@ -49,8 +79,9 @@ def predict():
     proba = max(model.predict_proba([features])[0])
     result = {"class": int(pred), "probability": float(proba)}
 
-    conn = None
-    cur = None
+    PREDICTION_LATENCY.observe(time.time() - start)
+    PREDICTIONS_TOTAL.labels(model_version="v1.0", predicted_class=str(pred)).inc()
+
     try:
         conn = get_db()
         cur = conn.cursor()
@@ -59,13 +90,18 @@ def predict():
             (json.dumps({"features": features}), json.dumps(result), "v1.0"),
         )
         conn.commit()
-    finally:
-        if cur is not None:
-            cur.close()
-        if conn is not None:
-            conn.close()
+        cur.close()
+        conn.close()
+    except Exception as e:
+        DB_ERRORS_TOTAL.inc()
+        app.logger.error(f"DB error: {e}")
 
     return jsonify(result)
+
+
+@app.route("/metrics", methods=["GET"])
+def metrics():
+    return Response(generate_latest(), mimetype=CONTENT_TYPE_LATEST)
 
 
 if __name__ == "__main__":
