@@ -55,6 +55,23 @@
         mode: '0600'
       no_log: true
 
+    - name: Ensure monitoring directory exists
+      file:
+        path: "{{ app_dir }}/monitoring"
+        state: directory
+        mode: '0755'
+
+    - name: Copy monitoring configs
+      copy:
+        src: "../monitoring/{{ item }}"
+        dest: "{{ app_dir }}/monitoring/{{ item }}"
+        mode: '0644'
+      loop:
+        - prometheus.yml
+        - alerts.yml
+        - alertmanager.yml
+        - grafana-dashboard.json
+
     - name: Inspect existing ml-app container
       command: docker inspect ml-app
       register: ml_app_inspect
@@ -67,7 +84,7 @@
         - ml_app_inspect.rc == 0
         - "'com.docker.compose.project' not in ml_app_inspect.stdout"
 
-    - name: Start ML service via docker-compose
+    - name: Restart docker-compose stack
       command: docker-compose --env-file docker/.env -f docker/docker-compose.yml up -d --build
       args:
         chdir: "{{ app_dir }}"
