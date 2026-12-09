@@ -1,14 +1,16 @@
+global:
+  telegram_bot_token_file: '/etc/alertmanager/telegram_token'
+
 route:
-  receiver: "default"
+  receiver: "telegram"
   group_by: ["alertname"]
   group_wait: 10s
   group_interval: 5m
   repeat_interval: 1h
 
 receivers:
-  - name: "default"
-    # Для демонстрации без реальной отправки используем webhook-заглушку.
-    # Можно заменить на email, telegram, slack и т.д.
-    webhook_configs:
-      - url: "http://localhost:5001/dummy"
+  - name: "telegram"
+    telegram_configs:
+      - chat_id: 2131984256
+        parse_mode: 'HTML'
         send_resolved: true

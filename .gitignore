@@ -8,3 +8,4 @@ venv/
 model/*.pkl
 !model/model.pkl
 !model/.gitkeep
+monitoring/secrets/
