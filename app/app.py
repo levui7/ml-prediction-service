@@ -1,10 +1,11 @@
-from flask import Flask, jsonify, request, Response
 import json
 import os
 import pickle
 import time
+import urllib.error
+import urllib.request
 
-import psycopg2
+from flask import Flask, Response, jsonify, request
 from prometheus_client import (
     Counter,
     Histogram,
@@ -17,6 +18,8 @@ app = Flask(__name__)
 
 DEFAULT_MODEL_PATH = os.path.join(os.path.dirname(__file__), "..", "model", "model.pkl")
 MODEL_PATH = os.getenv("MODEL_PATH", DEFAULT_MODEL_PATH)
+LOGGER_URL = os.getenv("LOGGER_URL", "http://logger-service:5001/log")
+MODEL_VERSION = "v1.0"
 
 with open(MODEL_PATH, "rb") as f:
     model = pickle.load(f)
@@ -30,26 +33,16 @@ PREDICTION_LATENCY = Histogram(
     "ml_prediction_latency_seconds",
     "Prediction latency in seconds",
 )
-DB_ERRORS_TOTAL = Counter(
-    "ml_db_errors_total",
-    "Total number of DB write errors",
+LOGGER_ERRORS_TOTAL = Counter(
+    "ml_logger_errors_total",
+    "Total number of logger-service request errors",
 )
 MODEL_INFO = Gauge(
     "ml_model_info",
     "Model info",
     ["version"],
 )
-MODEL_INFO.labels(version="v1.0").set(1)
-
-
-def get_db():
-    return psycopg2.connect(
-        host=os.getenv("DB_HOST", "172.23.44.101"),
-        dbname=os.getenv("DB_NAME", "ml_predictions"),
-        user=os.getenv("DB_USER", "ml_app"),
-        password=os.getenv("DB_PASSWORD"),
-        sslmode=os.getenv("DB_SSLMODE", "require"),
-    )
+MODEL_INFO.labels(version=MODEL_VERSION).set(1)
 
 
 @app.route("/health", methods=["GET"])
@@ -80,21 +73,27 @@ def predict():
     result = {"class": int(pred), "probability": float(proba)}
 
     PREDICTION_LATENCY.observe(time.time() - start)
-    PREDICTIONS_TOTAL.labels(model_version="v1.0", predicted_class=str(pred)).inc()
+    PREDICTIONS_TOTAL.labels(model_version=MODEL_VERSION, predicted_class=str(pred)).inc()
 
+    payload = {
+        "input_data": {"features": features},
+        "prediction": result,
+        "model_version": MODEL_VERSION,
+    }
+    log_request = urllib.request.Request(
+        LOGGER_URL,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
     try:
-        conn = get_db()
-        cur = conn.cursor()
-        cur.execute(
-            "INSERT INTO predictions (input_data, prediction, model_version) VALUES (%s, %s, %s)",
-            (json.dumps({"features": features}), json.dumps(result), "v1.0"),
-        )
-        conn.commit()
-        cur.close()
-        conn.close()
-    except Exception as e:
-        DB_ERRORS_TOTAL.inc()
-        app.logger.error(f"DB error: {e}")
+        with urllib.request.urlopen(log_request, timeout=5) as response:
+            if response.status != 201:
+                LOGGER_ERRORS_TOTAL.inc()
+                app.logger.warning("Unexpected logger-service status: %s", response.status)
+    except (urllib.error.URLError, TimeoutError) as error:
+        LOGGER_ERRORS_TOTAL.inc()
+        app.logger.warning("Logger-service request failed: %s", error)
 
     return jsonify(result)
 

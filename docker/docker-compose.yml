@@ -1,18 +1,17 @@
 version: "3.8"
 
 services:
-  app:
-    image: ghcr.io/levui7/ml-prediction-service:latest
-    container_name: ml-app
+  prediction-service:
+    image: ghcr.io/levui7/ml-prediction-service/prediction-service:latest
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: prediction-service
     ports:
       - "5000:5000"
     environment:
-      DB_HOST: ${DB_HOST:-172.23.44.101}
-      DB_NAME: ${DB_NAME:-ml_predictions}
-      DB_USER: ${DB_USER:-ml_app}
-      DB_PASSWORD: ${DB_PASSWORD}
-      DB_SSLMODE: ${DB_SSLMODE:-require}
       MODEL_PATH: ${MODEL_PATH:-/model/model.pkl}
+      LOGGER_URL: http://logger-service:5001/log
     restart: unless-stopped
     healthcheck:
       test:
@@ -20,6 +19,37 @@ services:
         - "python"
         - "-c"
         - "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:5000/health').status == 200 else 1)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    depends_on:
+      - logger-service
+    networks:
+      - monitoring
+
+  logger-service:
+    image: ghcr.io/levui7/ml-prediction-service/logger-service:latest
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.logger
+    container_name: logger-service
+    ports:
+      - "5001:5001"
+    environment:
+      DB_HOST: ${DB_HOST:-172.23.44.101}
+      DB_PORT: ${DB_PORT:-5432}
+      DB_NAME: ${DB_NAME:-ml_predictions}
+      DB_USER: ${DB_USER:-ml_app}
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_SSLMODE: ${DB_SSLMODE:-require}
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - "CMD"
+        - "python"
+        - "-c"
+        - "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:5001/health').status == 200 else 1)"
       interval: 30s
       timeout: 5s
       retries: 3
