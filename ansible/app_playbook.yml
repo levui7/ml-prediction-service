@@ -32,6 +32,9 @@
   become: false
   vars:
     app_dir: /home/medvedeva/ml-prediction-service
+    compose_command: docker-compose --env-file docker/.env -f docker/docker-compose.yml
+    app_db_password: "{{ lookup('env', 'DB_PASSWORD') }}"
+    compose_environment: "{{ {'DB_PASSWORD': app_db_password} if app_db_password | length > 0 else {} }}"
   tasks:
     - name: Clone or update project repository
       git:
@@ -39,21 +42,41 @@
         dest: "{{ app_dir }}"
         version: main
         update: true
-        force: true
+        force: false
         accept_hostkey: true
+      when: app_update_repository | default(true) | bool
 
-    - name: Copy .env file with DB settings
-      copy:
-        content: |
-          DB_HOST=172.23.44.111
-          DB_NAME=ml_predictions
-          DB_USER=ml_app
-          DB_PASSWORD=12345678
-          DB_SSLMODE=require
-          MODEL_PATH=/model/model.pkl
-        dest: "{{ app_dir }}/docker/.env"
+    - name: Configure Compose environment for VM1
+      lineinfile:
+        path: "{{ app_dir }}/docker/.env"
+        regexp: "^{{ item.key }}="
+        line: "{{ item.key }}={{ item.value }}"
+        create: true
         mode: '0600'
-      no_log: true
+      loop:
+        - { key: DB_HOST, value: '172.23.44.101' }
+        - { key: DB_PORT, value: '5432' }
+        - { key: DB_NAME, value: ml_predictions }
+        - { key: DB_USER, value: ml_app }
+        - { key: DB_SSLMODE, value: require }
+        - { key: MODEL_PATH, value: /model/model.pkl }
+
+    - name: Check that the existing Compose env file contains a database password
+      command:
+        argv:
+          - grep
+          - -qE
+          - '^DB_PASSWORD=[^[:space:]]'
+          - "{{ app_dir }}/docker/.env"
+      register: app_db_password_check
+      changed_when: false
+      failed_when: false
+
+    - name: Require database credentials for logger-service
+      assert:
+        that:
+          - app_db_password | length > 0 or app_db_password_check.rc == 0
+        fail_msg: Set DB_PASSWORD on the Ansible controller or in docker/.env on VM2.
 
     - name: Ensure monitoring directory exists
       file:
@@ -84,7 +107,27 @@
         - ml_app_inspect.rc == 0
         - "'com.docker.compose.project' not in ml_app_inspect.stdout"
 
-    - name: Restart docker-compose stack
-      command: docker-compose --env-file docker/.env -f docker/docker-compose.yml up -d --build
+    - name: Pull published images for both application services
+      command: "{{ compose_command }} pull prediction-service logger-service"
       args:
         chdir: "{{ app_dir }}"
+      environment: "{{ compose_environment }}"
+      changed_when: false
+
+    - name: Deploy prediction-service and logger-service
+      command: "{{ compose_command }} up -d --no-build --remove-orphans"
+      args:
+        chdir: "{{ app_dir }}"
+      environment: "{{ compose_environment }}"
+
+    - name: Wait for both application health endpoints
+      uri:
+        url: "http://127.0.0.1:{{ item }}/health"
+        status_code: 200
+      register: app_health
+      until: app_health.status == 200
+      retries: 20
+      delay: 3
+      loop:
+        - 5000
+        - 5001
